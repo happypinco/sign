@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <title>نظام ترجمة لغة الإشارة | الرسمي</title>
+  <style>
+    :root {
+      --primary: #0ea5e9;
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --text: #f1f5f9;
+      --border: #334155;
+      --text-muted: #64748b;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      margin: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    .main-container {
+      width: 90%;
+      max-width: 800px;
+      background: var(--surface);
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+      overflow: hidden;
+    }
+
+    .header {
+      padding: 15px;
+      background: rgba(0,0,0,0.2);
+      border-bottom: 1px solid var(--border);
+      text-align: center;
+    }
+
+    .header h1 {
+      margin: 0;
+      font-size: 16px;
+      letter-spacing: 1px;
+      color: var(--primary);
+      font-weight: 600;
+    }
+
+    .video-section {
+      padding: 20px;
+      text-align: center;
+    }
+
+    #status {
+      font-size: 22px;
+      font-weight: bold;
+      margin-bottom: 15px;
+      color: #fff;
+      min-height: 30px;
+    }
+
+    canvas {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      border-radius: 8px;
+      background: #000;
+      transform: scaleX(-1);
+      border: 1px solid var(--border);
+    }
+
+    video { display: none; }
+
+    .team-section {
+      padding: 15px;
+      background: rgba(0,0,0,0.15);
+      border-top: 1px solid var(--border);
+    }
+
+    .team-title {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      text-align: center;
+    }
+
+    .names-grid {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 15px;
+      font-size: 13px;
+      color: var(--text-muted);
+      font-weight: 300;
+    }
+
+    .name-item {
+      opacity: 0.8;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="main-container">
+    <div class="header">
+      <h1>نظام التعرف على لغة الإشارة بالذكاء الاصطناعي</h1>
+    </div>
+
+    <div class="video-section">
+      <div id="status">جاري الاتصال بالنظام...</div>
+      <canvas id="output_canvas" width="640" height="480"></canvas>
+    </div>
+
+    <div class="team-section">
+      <div class="team-title">فريق العمل</div>
+      <div class="names-grid">
+        <span class="name-item">رأدة الصحفي</span>
+        <span class="name-item">رسيل المعبدي</span>
+        <span class="name-item">ريفال المعبدي</span>
+        <span class="name-item">شيماء المعبدي</span>
+        <span class="name-item">نوف المعبدي</span>
+        <span class="name-item">يارا المعبدي</span>
+      </div>
+    </div>
+  </div>
+
+  <video id="webcam" autoplay playsinline muted></video>
+
+  <script type="module">
+    import { GestureRecognizer, FilesetResolver, DrawingUtils } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3";
+
+    const video = document.getElementById("webcam");
+    const canvasElement = document.getElementById("output_canvas");
+    const canvasCtx = canvasElement.getContext("2d");
+    const statusText = document.getElementById("status");
+    const drawingUtils = new DrawingUtils(canvasCtx);
+
+    const signLanguageMap = {
+      "Open_Palm": "مرحباً",
+      "Closed_Fist": "قبضة",
+      "Pointing_Up": "رقم ١",
+      "Thumb_Up": "ممتاز",
+      "Thumb_Down": "سيء",
+      "Victory": "رقم ٢",
+      "ILoveYou": "أحبك"
+    };
+
+    let gestureRecognizer;
+    let lastVideoTime = -1;
+    let lastResults = null;
+
+    async function createRecognizer(vision, delegate) {
+      return GestureRecognizer.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+          delegate
+        },
+        runningMode: "VIDEO",
+        numHands: 1
+      });
+    }
+
+    async function initialize() {
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
+        );
+
+        try {
+          gestureRecognizer = await createRecognizer(vision, "GPU");
+        } catch (gpuErr) {
+          console.warn("تعذر تشغيل GPU، سيتم التحويل إلى CPU:", gpuErr);
+          gestureRecognizer = await createRecognizer(vision, "CPU");
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+
+        video.srcObject = stream;
+        await video.play();
+
+        if (video.videoWidth && video.videoHeight) {
+          canvasElement.width = video.videoWidth;
+          canvasElement.height = video.videoHeight;
+        }
+
+        statusText.innerText = "أرني إشارة بيدك";
+        requestAnimationFrame(predict);
+      } catch (err) {
+        console.error("تفاصيل الخطأ:", err);
+        statusText.innerText = "خطأ في تشغيل النظام (تحقق من الكاميرا أو الاتصال)";
+      }
+    }
+
+    function predict() {
+      if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+        lastVideoTime = video.currentTime;
+        lastResults = gestureRecognizer.recognizeForVideo(video, performance.now());
+      }
+
+      canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+      if (video.readyState >= 2) {
+        canvasCtx.drawImage(video, 0, 0, canvasElement.width, canvasElement.height);
+      }
+
+      if (lastResults?.landmarks) {
+        for (const landmarks of lastResults.landmarks) {
+          drawingUtils.drawConnectors(
+            landmarks,
+            GestureRecognizer.HAND_CONNECTIONS,
+            { color: "#0ea5e9", lineWidth: 2 }
+          );
+          drawingUtils.drawLandmarks(
+            landmarks,
+            { color: "#ffffff", radius: 2 }
+          );
+        }
+      }
+
+      if (lastResults?.gestures?.length > 0) {
+        const topGesture = lastResults.gestures[0][0];
+        const rawName = topGesture.categoryName;
+        statusText.innerText = signLanguageMap[rawName] || `إشارة غير معروفة (${rawName})`;
+      } else {
+        statusText.innerText = "بانتظار الإشارة...";
+      }
+
+      requestAnimationFrame(predict);
+    }
+
+    initialize();
+  </script>
+</body>
+</html>
